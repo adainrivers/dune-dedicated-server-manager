@@ -27,19 +27,19 @@
     "id": "Skills.Ability.VoiceCompel",
     "name": "Compel",
     "category": "BeneGesserit",
-    "maxLevel": 1
+    "maxLevel": 3
   },
   {
     "id": "Skills.Ability.VoiceStop",
     "name": "Stop",
     "category": "BeneGesserit",
-    "maxLevel": 1
+    "maxLevel": 3
   },
   {
     "id": "Skills.Ability.WeirdingStep",
     "name": "Weirding Step",
     "category": "BeneGesserit",
-    "maxLevel": 1
+    "maxLevel": 3
   },
   {
     "id": "Skills.Attribute.Manipulation1",
@@ -243,7 +243,7 @@
     "id": "Skills.Ability.StunDart",
     "name": "Stunner",
     "category": "Mentat",
-    "maxLevel": 1
+    "maxLevel": 3
   },
   {
     "id": "Skills.Ability.SuspensorMine_Amplification",
@@ -450,6 +450,12 @@
     "maxLevel": 1
   },
   {
+    "id": "Skills.Attribute.Explorer6",
+    "name": "Cartographer",
+    "category": "Planetologist",
+    "maxLevel": 1
+  },
+  {
     "id": "Skills.Attribute.Scientist1",
     "name": "Cutteray Mining",
     "category": "Planetologist",
@@ -543,13 +549,13 @@
     "id": "Skills.Ability.CripplingStrike",
     "name": "Crippling Strike",
     "category": "Swordmaster",
-    "maxLevel": 1
+    "maxLevel": 3
   },
   {
     "id": "Skills.Ability.DeflectionSlow",
     "name": "Deflection",
     "category": "Swordmaster",
-    "maxLevel": 1
+    "maxLevel": 3
   },
   {
     "id": "Skills.Ability.KneeCharge",
