@@ -1,15 +1,6 @@
 # Manual Ubuntu Server Setup Guide
 
-This guide explains how to install the Dune Awakening dedicated server on a fresh Ubuntu host without using Dune Dedicated Server Manager or `dune-manager-cli`.
-
-This path uses only:
-
-- Ubuntu shell commands
-- SteamCMD
-- k3s
-- the server package scripts downloaded from Steam
-
-Use a fresh server. The setup installs packages, creates a service user, downloads server files, installs k3s, imports Kubernetes resources, writes configuration, and opens game services. Do not run it on a machine that already hosts important workloads.
+Install the Dune: Awakening dedicated server on a fresh, single-purpose Ubuntu host using SteamCMD, k3s and Funcom's server package. Run the commands on the Ubuntu host unless a step specifies your local computer.
 
 ## 1. Requirements
 
@@ -56,7 +47,7 @@ export DEBIAN_FRONTEND=noninteractive
 
 sudo apt-get update -y
 sudo apt-get install -y \
-  ca-certificates curl tar gzip unzip openssl util-linux iproute2 procps \
+  ca-certificates curl wget tar gzip unzip openssl util-linux iproute2 procps \
   lsb-release sudo python3 jq lib32gcc-s1 lib32stdc++6
 ```
 
@@ -170,19 +161,6 @@ If you use `steamcmd` from scripts or non-interactive shells, make sure they inv
 
 The Dune dedicated server Steam app id is `4754530`.
 
-If this host already has the old playtest package in the same download directory, clear it before installing the release package:
-
-```sh
-if [ -f /home/dune/.dune/download/steamapps/appmanifest_3104830.acf ] \
-   && [ ! -f /home/dune/.dune/download/steamapps/appmanifest_4754530.acf ]; then
-  sudo find /home/dune/.dune/download -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-  sudo mkdir -p /home/dune/.dune/download
-  sudo chown -R dune:dune /home/dune/.dune/download
-elif [ -f /home/dune/.dune/download/steamapps/appmanifest_3104830.acf ]; then
-  sudo rm -f /home/dune/.dune/download/steamapps/appmanifest_3104830.acf
-fi
-```
-
 > **Important:** SteamCMD may print `ERROR! Failed to install app '4754530' (Missing configuration)` on the first download attempt. This is usually transient. Run the exact same command below again before changing anything else.
 
 ```sh
@@ -211,7 +189,7 @@ If the SteamCMD command failed with `Missing configuration`, or either `test -f`
 ```sh
 curl -sfL https://get.k3s.io -o /tmp/install-k3s.sh
 chmod 0755 /tmp/install-k3s.sh
-sudo INSTALL_K3S_EXEC='server --disable=traefik --write-kubeconfig-mode=644' sh /tmp/install-k3s.sh
+sudo INSTALL_K3S_EXEC='server --disable=traefik --write-kubeconfig-mode=600' sh /tmp/install-k3s.sh
 rm -f /tmp/install-k3s.sh
 
 sudo systemctl enable k3s
@@ -676,22 +654,15 @@ Run it:
 sudo /root/dune-bootstrap-kubernetes.sh
 ```
 
-## 10. Write the player-facing IP
+## 10. Choose the player-facing IP
 
-Pick the IP address players should use. For a public VPS, this is usually the server's public IPv4 address.
-
-```sh
-PLAYER_IP="YOUR_PUBLIC_OR_PLAYER_FACING_IP"
-
-printf '\n\n\n%s\n' "$PLAYER_IP" | sudo tee /home/dune/.dune/settings.conf >/dev/null
-sudo chown dune:dune /home/dune/.dune/settings.conf
-```
+The December 2, 2026 Linux package asks which IPv4 address players should use when you run setup in section 12. Choose public for an internet-facing server, private for a LAN, or manual for a specific address. If public IP detection is unavailable, choose manual and enter the reachable IPv4 address. The script writes `settings.conf` and remembers the mode in `battlegroup-ip.conf`. Private mode leaves the address blank for automatic detection.
 
 ## 11. Patch the vendor scripts for Ubuntu
 
 The downloaded vendor scripts currently assume Alpine/OpenRC for a few service commands. Ubuntu uses systemd, so patch those commands before running `setup.sh`.
 
-Run this from your root shell:
+Open a root shell with `sudo -i` if you connected as a sudo-capable user. Run the following block there.
 
 ```sh
 cd /home/dune/.dune/download/scripts
@@ -707,6 +678,7 @@ from pathlib import Path
 
 replacements = {
     "setup/k3s.sh": {
+        "    delete_leftover_leases_and_secrets\n": "    # Preserve the Ubuntu bootstrap webhook secrets and active leases.\n",
         "sudo rc-service k3s start": "sudo systemctl start k3s",
         "sudo rc-update add k3s": "sudo systemctl enable k3s",
     },
@@ -741,6 +713,8 @@ else
 fi
 ```
 
+The December package also calls `delete_leftover_leases_and_secrets` during VM startup. The Ubuntu bootstrap in section 9 creates the four operator TLS secrets directly. Removing them would leave replacement operator pods unable to mount their certificates and world setup waiting for a missing secret. The patch above skips that cleanup call on this host.
+
 This check runs in your login shell, so it only prints a message. It does not stop anything or close your SSH session.
 
 `setup/vm_ip.sh` is left out on purpose. It was added in the June 2026 server package and only serves the `battlegroup change-vm-ip` command, which sets the network address of the Alpine-based Hyper-V VM. `setup.sh` never runs it, so leave it unpatched. On Ubuntu, do not run `battlegroup change-vm-ip` at all. It overwrites `/etc/network/interfaces`, flushes the network interface, and restarts networking the Alpine way, which can cut a remote server off the network. To change the IP that players connect to, use your provider's network settings and the steps in section 12.
@@ -762,10 +736,7 @@ The fresh k3s cluster is now prepared for the Funcom operators. Run the download
 sudo mkdir -p /home/dune/.dune/bin /home/dune/.dune/download
 sudo chown -R dune:dune /home/dune/.dune
 
-sudo -iu dune
-cd /home/dune/.dune/download
-chmod +x scripts/setup.sh scripts/battlegroup.sh
-./scripts/setup.sh
+sudo -iu dune bash -c 'cd /home/dune/.dune/download && chmod +x scripts/setup.sh scripts/battlegroup.sh && ./scripts/setup.sh'
 ```
 
 The `/home/dune/.dune/bin` directory must exist before `setup.sh` reaches its helper-link step. If it is missing, setup can print errors like `ln: failed to create symbolic link '/home/dune/.dune/bin/battlegroup': No such file or directory`.
@@ -775,23 +746,25 @@ Follow the prompts from the vendor script. When asked, provide:
 - Your Self-Host Service Token
 - The world/server name you want players to see
 - The region: `Asia`, `Europe`, `North America`, `Oceania`, or `South America`
-- Any layout or map choices offered by the script
+- The player-facing IP choice from section 10 (the first prompt)
 
 Do not paste the Self-Host Service Token into shared logs, screenshots, chat, or issue reports.
 
-After setup finishes, leave the `dune` shell:
+After setup returns, list the BattleGroups. Copy the namespace and resource name for the world you just created. The resource name can differ from its in-game display name.
 
 ```sh
-exit
+sudo kubectl get battlegroups -A -o custom-columns='NAMESPACE:.metadata.namespace,NAME:.metadata.name'
 ```
 
-Back in your root shell, patch the created BattleGroup so the gateway declares your player-facing IP instead of the vendor template's default loopback address. This value is surfaced through Funcom server-list metadata and is separate from ordinary ICMP ping.
+Set the three values below in the same shell. The gateway advertises this IPv4 address to players.
 
 ```sh
-PLAYER_IP="YOUR_PUBLIC_OR_PLAYER_FACING_IP"
-NS="$(sudo kubectl get ns --no-headers -o custom-columns=NAME:.metadata.name | grep '^funcom-seabass-' | head -n1)"
-BG="${NS#funcom-seabass-}"
+NS='YOUR_BATTLEGROUP_NAMESPACE'
+BG='YOUR_BATTLEGROUP_RESOURCE_NAME'
+PLAYER_IP='YOUR_PUBLIC_OR_PLAYER_FACING_IP'
+```
 
+```sh
 if [ -f "/home/dune/.dune/$BG.yaml" ]; then
   sudo python3 - "/home/dune/.dune/$BG.yaml" "$PLAYER_IP" <<'PY'
 import sys
@@ -844,12 +817,12 @@ walk(bg.get("spec",{}),["spec"])
 print(json.dumps(ops))'
 )"
 
-if [ "$PATCH" != "[]" ]; then
+if [ -n "$PATCH" ] && [ "$PATCH" != "[]" ]; then
   sudo kubectl patch battlegroup "$BG" -n "$NS" --type=json -p "$PATCH"
 fi
 ```
 
-Remove any custom scheduler references from the created BattleGroup. Fresh k3s hosts should use the default Kubernetes scheduler.
+On a standard single-node k3s install, remove references to Funcom's `memory-focused-scheduler` so Kubernetes can schedule those maps. Skip this block if you installed that scheduler.
 
 ```sh
 PATCH="$(
@@ -857,16 +830,21 @@ PATCH="$(
     | python3 -c 'import json,sys
 bg=json.load(sys.stdin)
 sets=bg.get("spec",{}).get("serverGroup",{}).get("template",{}).get("spec",{}).get("sets",[])
-ops=[{"op":"remove","path":f"/spec/serverGroup/template/spec/sets/{i}/schedulerName"} for i,item in enumerate(sets) if "schedulerName" in item]
+ops=[]
+for i,item in enumerate(sets):
+    if item.get("schedulerName")=="memory-focused-scheduler":
+        path=f"/spec/serverGroup/template/spec/sets/{i}/schedulerName"
+        ops.extend([{"op":"test","path":path,"value":item["schedulerName"]},
+                    {"op":"remove","path":path}])
 print(json.dumps(ops))'
 )"
 
-if [ "$PATCH" != "[]" ]; then
+if [ -n "$PATCH" ] && [ "$PATCH" != "[]" ]; then
   sudo kubectl patch battlegroup "$BG" -n "$NS" --type=json -p "$PATCH"
 fi
 ```
 
-Align the generated PostgreSQL credentials with the running database pod before schema initialization retries. On fresh Ubuntu clusters, the database container may start with only the `postgres` role/database, while the Dune schema utility connects as the generated game user. This step creates or updates that game role and database from the live `DatabaseDeployment` values.
+Continue to section 13 if database initialization succeeds. Use the following recovery only if schema initialization fails because the generated database role or its credentials are missing or mismatched. On fresh Ubuntu clusters, the database container may start with only the `postgres` role/database, while the Dune schema utility connects as the generated game user. This step creates or updates that game role and database from the live `DatabaseDeployment` values.
 
 Do not paste command output or full Kubernetes object YAML into shared logs; they contain database credentials.
 
@@ -953,31 +931,9 @@ sudo chmod +x /home/dune/.dune/download/scripts/bg-util
 sudo chown -h dune:dune /home/dune/.dune/bin/bg-util
 ```
 
-You can now manage the server from SSH with:
-
-```sh
-sudo -iu dune
-/home/dune/.dune/bin/battlegroup status
-/home/dune/.dune/bin/battlegroup start
-```
-
 ## 14. Verify Kubernetes resources
 
-List battlegroup namespaces:
-
-```sh
-sudo kubectl get ns | grep '^funcom-seabass-'
-```
-
-Set variables for the namespace and battlegroup name:
-
-```sh
-NS="$(sudo kubectl get ns --no-headers -o custom-columns=NAME:.metadata.name | grep '^funcom-seabass-' | head -n1)"
-BG="${NS#funcom-seabass-}"
-
-echo "Namespace: $NS"
-echo "BattleGroup: $BG"
-```
+Use the `NS` and `BG` values from section 12. If you opened a new shell, list the worlds and set both variables again.
 
 Check the BattleGroup:
 
@@ -986,13 +942,29 @@ sudo kubectl get battlegroup "$BG" -n "$NS" -o wide
 sudo kubectl get pods -n "$NS" -o wide
 ```
 
-Start it if it is stopped:
+The stock template creates the world stopped. Start it when ready:
 
 ```sh
 sudo kubectl patch battlegroup "$BG" -n "$NS" --type=merge -p '{"spec":{"stop":false}}'
 ```
 
-It can take several minutes before all pods are running and the server appears in-game.
+### Which pods should appear?
+
+The December 2 Linux package (Steam depot `4754532`, server image `2196818-0-shipping`, operators `v1.7.0`) defines one Hagga Basin server (`Survival_1`) and one `Overmap` server at startup. The other map sets start with zero replicas. Director, gateway, TextRouter, message queues, database and utility pods are separate from these game servers.
+
+Polar Sink uses the internal map name `PolarCap_1`. Its stock set uses dedicated scaling with a 14 GiB container memory limit. Director sets both `MinServers` and `NumExtraServers` to zero, so an idle world can have no Polar Sink pod. Deep Desert also defaults to zero warm servers. Allow several minutes for startup.
+
+To compare the configured map sets with the instances currently requested and the pods Kubernetes created, run:
+
+```sh
+sudo kubectl get battlegroup "$BG" -n "$NS" -o json | jq -r '
+  .spec.serverGroup.template.spec.sets[] |
+  [.map, .replicas, (.schedulerName // "default-scheduler")] | @tsv'
+sudo kubectl get serversetscales,serversets,servergroups -n "$NS" -o wide
+sudo kubectl get pods -n "$NS" -o custom-columns='NAME:.metadata.name,PHASE:.status.phase,GAME_READY:.metadata.annotations.serverReady,NODE:.spec.nodeName'
+```
+
+A requested map pod stuck in `Pending` with no assigned node needs investigation (section 17). A map with zero requested instances can be healthy with no pod.
 
 ## 15. Useful management commands
 
@@ -1026,7 +998,9 @@ Update from Steam:
 sudo -iu dune /home/dune/.dune/bin/battlegroup update
 ```
 
-After an update, check that no pods are stuck in `Pending`. See "Pods stay Pending after a server update" under Troubleshooting.
+The December updater adds missing map sets and world partitions to the selected BattleGroup. Fresh worlds use partition 38 for `PolarCap_1`. Upgrades allocate the next free ID, so use the live partition list when diagnosing travel. If a map section is missing from Director, the updater can replace the full `director.ini`. Save any custom Director settings privately before updating and compare them afterward.
+
+On standard k3s, rerun the scheduler block in section 12 after an update adds map sets. Do this before players travel, since a zero-replica set can carry the unavailable scheduler without producing a Pending pod yet. Use section 14 to compare the resulting sets and pods.
 
 Back up the game database:
 
@@ -1062,36 +1036,27 @@ sudo kubectl describe battlegroup "$BG" -n "$NS"
 
 Do not expose Director or File Browser directly to the public internet.
 
-For Director, first discover the NodePort:
+On the Ubuntu host, list services in the world selected in section 12.
 
 ```sh
-sudo kubectl get svc -A -o jsonpath='{.items[*].spec.ports[?(@.port==11717)].nodePort}'
-echo
+sudo kubectl get svc -n "$NS" -o wide
 ```
 
-From your local machine, create an SSH tunnel. Replace `DIRECTOR_NODEPORT` with the value above:
+Find the Director service (service port `11717`) or the File Browser service. Copy its service name and the service port shown before the colon in `PORT(S)`. Start a loopback-only forward in this SSH session and leave it running.
 
 ```sh
-ssh -L 11717:YOUR_SERVER_IP:DIRECTOR_NODEPORT root@YOUR_SERVER_IP
+SERVICE='YOUR_SERVICE_NAME'
+SERVICE_PORT='YOUR_SERVICE_PORT'
+sudo kubectl port-forward --address 127.0.0.1 -n "$NS" "service/$SERVICE" "18888:$SERVICE_PORT"
 ```
 
-Then open:
-
-```text
-http://127.0.0.1:11717/
-```
-
-For File Browser, the vendor management script opens TCP `18888` on the server. Tunnel it instead of opening it publicly:
+On your local computer, open a second terminal and use the same SSH account and host as in section 2.
 
 ```sh
-ssh -L 18888:127.0.0.1:18888 root@YOUR_SERVER_IP
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18888:127.0.0.1:18888 YOUR_SSH_USER@YOUR_SERVER_IP
 ```
 
-Then open:
-
-```text
-http://127.0.0.1:18888/
-```
+Open `http://127.0.0.1:18888/` locally. Press Ctrl+C in both terminals when finished. Keep the provider firewall closed to inbound admin ports, including NodePorts.
 
 ## 17. Troubleshooting
 
@@ -1115,7 +1080,7 @@ Pods are stuck:
 
 ```sh
 sudo kubectl get pods -A
-sudo kubectl describe pod -n "$NS" POD_NAME
+sudo kubectl get events -n "$NS" --field-selector involvedObject.name=POD_NAME --sort-by=.lastTimestamp
 sudo kubectl logs -n "$NS" POD_NAME --all-containers --tail=200
 ```
 
@@ -1128,7 +1093,7 @@ sudo kubectl get pods -n "$NS" --field-selector=status.phase=Pending \
   -o custom-columns='NAME:.metadata.name,SCHEDULER:.spec.schedulerName,NODE:.spec.nodeName'
 ```
 
-If any pod shows `memory-focused-scheduler`, rerun the "Remove any custom scheduler references" step from section 12. It re-reads the current set indices and removes the field from every set. The operator then moves the pending pods to the default scheduler without a full BattleGroup restart.
+If any pod shows `memory-focused-scheduler`, rerun the scheduler block in section 12 for the affected BattleGroup. It removes only references to that scheduler. The operator then moves the pending pods to the default scheduler without a full BattleGroup restart.
 
 Operators are not ready:
 
@@ -1143,7 +1108,7 @@ sudo kubectl logs -n funcom-operators deployment/utilitiesoperator-controller-ma
 The server does not appear in-game:
 
 - Confirm UDP `7777-7810` and TCP `31982` are open in the host firewall and provider firewall.
-- Confirm `PLAYER_IP` in `/home/dune/.dune/settings.conf` is the address players can actually reach.
+- Check the IP mode from section 10 and the advertised BattleGroup address from section 12. A blank fourth line in `settings.conf` is expected in private mode.
 - Confirm the BattleGroup is not stopped:
 
 ```sh
